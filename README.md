@@ -183,6 +183,25 @@ track it in git. An ignored-but-intentional file (a plan, a sample env) belongs 
 There it shows as a change and ages out once committed. **All files** can still browse any
 ignored path, dimmed, even untracked ones.
 
+## CLI navigation
+
+`herdr-reviewr nav` steers the running sidebar from outside — a script or an agent can put a
+specific diff on screen without synthesizing keypresses:
+
+```sh
+herdr-reviewr nav --tab changes --scope branch --file src/lib.rs
+herdr-reviewr nav src/lib.rs          # bare path; repo resolved from the cwd
+```
+
+`--tab` takes `changes`/`all`/`pr`, `--scope` takes `uncommitted`/`branch`/`last-turn`; both are
+optional, as is the file (repo-relative, or absolute inside the repo). Present parts apply in
+tab → scope → file order. `--repo <path>` targets a sidebar other than the cwd's.
+
+The command is a one-shot file in the temp dir, keyed by repo path; the sidebar on that repo
+picks it up within ~300 ms and shows the outcome in its status line. Nothing needs to be running
+when you send one — the next sidebar on that repo applies it on startup. A command never
+interrupts composing: while a comment box is open it is dropped, reported in the status line.
+
 ## Configuration
 
 CLI flags on the pane command:
