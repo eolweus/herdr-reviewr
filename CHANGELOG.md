@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **SSH host aliases reach the PR tab.** A remote like `git@github-work:owner/repo` — the
+  multi-account alias form from `~/.ssh/config` — now resolves through the ssh client's own
+  config to the host git actually connects to, instead of failing as an unsupported host.
+
 ### Added
 - **CLI navigation.** `herdr-reviewr nav [--tab changes|all|pr] [--scope uncommitted|branch|last-turn] [--file <path> | <path>]` steers the sidebar running on the repo from outside the pane — a script or a coding agent can put a specific diff on screen without synthesizing keypresses. The command lands within ~300 ms, shows its outcome in the status line, and is dropped whole while a comment, search, or overlay is open. `--repo <path>` targets a sidebar other than the current directory's.
 

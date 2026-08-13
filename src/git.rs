@@ -286,7 +286,15 @@ fn classify_remote(url: &str, hosts: &ForgeHosts<'_>) -> RepositoryIdentity {
     {
         return RepositoryIdentity::Unsupported(host);
     }
-    let Some(forge) = forge_for_host(&host, hosts) else {
+    let (host, forge) = if let Some(forge) = forge_for_host(&host, hosts) {
+        (host, forge)
+    } else if let Some(resolved) = (transport == RemoteTransport::Ssh)
+        .then(|| ssh_alias_target(&host))
+        .flatten()
+        .and_then(|real| forge_for_host(&real, hosts).map(|forge| (real, forge)))
+    {
+        resolved
+    } else {
         return RepositoryIdentity::Unsupported(host);
     };
     let path = path.trim_matches('/');
@@ -303,6 +311,34 @@ fn classify_remote(url: &str, hosts: &ForgeHosts<'_>) -> RepositoryIdentity {
         Some(target) => RepositoryIdentity::Repository(target),
         None => RepositoryIdentity::Malformed(host),
     }
+}
+
+/// The real hostname behind an ssh host alias, read from `ssh -G` — the same client config
+/// git's own ssh transport resolves the remote through. `None` when ssh is missing or fails,
+/// when the dump names the queried host itself (no alias in play), or when the resolved name
+/// fails the host grammar. `ssh.github.com` folds to `github.com`: it is GitHub's
+/// ssh-over-443 endpoint, and the API host the CLI needs is `github.com`.
+fn ssh_alias_target(host: &str) -> Option<String> {
+    // The host grammar forbids a leading `-`, so the alias cannot read as an ssh option.
+    if !crate::config::valid_host_syntax(host) {
+        return None;
+    }
+    let out = Command::new("ssh").arg("-G").arg(host).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let real = hostname_in_config_dump(&String::from_utf8_lossy(&out.stdout))?;
+    if real == host || !crate::config::valid_host_syntax(&real) {
+        return None;
+    }
+    Some(if real == "ssh.github.com" { "github.com".to_string() } else { real })
+}
+
+/// The `hostname` value in an `ssh -G` dump, lowercased.
+fn hostname_in_config_dump(dump: &str) -> Option<String> {
+    dump.lines()
+        .find_map(|line| line.strip_prefix("hostname "))
+        .map(|name| name.trim().to_ascii_lowercase())
 }
 
 /// The forge that recognizes `host`, if any — the one authority for the built-in host set.
@@ -1422,6 +1458,21 @@ mod tests {
                 &github("github.company.com")
             ),
             repo("github.company.com", "owner", "repo")
+        );
+    }
+
+    #[test]
+    fn an_ssh_config_dump_yields_its_hostname_lowercased() {
+        let dump = "user git\nhostname GitHub.COM\nport 22\n";
+        assert_eq!(super::hostname_in_config_dump(dump), Some("github.com".to_string()));
+        assert_eq!(super::hostname_in_config_dump("user git\nport 22\n"), None);
+    }
+
+    #[test]
+    fn an_ssh_host_that_is_no_alias_stays_unsupported() {
+        assert_eq!(
+            classify_remote("git@no-such-reviewr-alias.invalid:owner/repo.git", &NONE),
+            RepositoryIdentity::Unsupported("no-such-reviewr-alias.invalid".to_string())
         );
     }
 

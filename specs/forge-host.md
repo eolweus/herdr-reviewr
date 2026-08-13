@@ -76,7 +76,7 @@ A remote counts when its hostname matches a forge host and its path is a reposit
 | `origin` names a recognized host without a repository identity      | reviewr says the forge origin is malformed                                  |
 | reading `origin` fails                                              | reviewr shows the retryable Git error                                       |
 
-The repository target is the forge, the hostname, and the repository path together. reviewr reads each remote's fetch URL after Git's `insteadOf` rewrite. Push URLs, SSH aliases, and CLI variables like `GH_HOST` never pick a repository. Azure DevOps' ssh hosts count as their https equivalents. SSH remotes work in `git@host:path` and `ssh://` forms, web remotes in `http(s)://` and `git://`. Other schemes are not repositories.
+The repository target is the forge, the hostname, and the repository path together. reviewr reads each remote's fetch URL after Git's `insteadOf` rewrite. Push URLs and CLI variables like `GH_HOST` never pick a repository. An ssh hostname no forge recognizes resolves once through the ssh client's own config (`ssh -G`) — the multi-account alias form `git@github-work:owner/repo` reaches the host git itself connects to — and only a resolved name a forge recognizes counts; ignoring aliases lost because it made the PR tab refuse repositories every other git tool handles. `ssh.github.com` counts as `github.com`, and Azure DevOps' ssh hosts count as their https equivalents. SSH remotes work in `git@host:path` and `ssh://` forms, web remotes in `http(s)://` and `git://`. Other schemes are not repositories.
 
 ### Resolution
 
