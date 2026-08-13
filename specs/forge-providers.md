@@ -23,7 +23,7 @@ On screen, only the vocabulary differs: each forge's name, noun, abbreviation, a
 - Identity: `owner/repository`.
 - CLI: `gh`. Login remedy: `gh auth login --hostname <host>`.
 - Merge: `CONFLICTING`/`DIRTY` is `conflicting`, `BLOCKED` is `blocked`, everything else is `clean`. `UNKNOWN` is GitHub still computing, so `clean` unless `mergeStateStatus` says `DIRTY`.
-- Checks: check runs and commit statuses, one list.
+- Checks: check runs and commit statuses, one list. A check run the token cannot read (fine-grained tokens cannot carry the checks permission at all) contributes nothing: `gh` exits non-zero on any node-level GraphQL error while still printing the rest of the response, so a response that resolves the repository counts as the read. A response whose repository is null keeps its classified failure — that shape means the read itself was refused.
 - Comments: reviews are `review` rows, review threads are `finding` rows with GitHub's resolved and outdated flags, conversation comments are `comment` rows.
 - Query: PRs by head branch name in the target repository. Open PRs come on their own page beside the finished page, so a long finished history cannot hide one. On a fork, upstream results count only when their head lives in the fork — except a merged or closed PR whose fork was deleted, which the containment check vouches for.
 

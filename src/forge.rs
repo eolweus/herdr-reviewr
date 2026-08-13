@@ -251,8 +251,10 @@ impl PrSnapshot {
 enum CliError {
     /// The CLI binary is not on `PATH`.
     NotFound,
-    /// The CLI ran and exited non-zero; `stderr` carries its diagnostic.
-    Failed { stderr: String },
+    /// The CLI ran and exited non-zero; `stderr` carries its diagnostic. `stdout` still
+    /// carries whatever the CLI produced — a GraphQL response with node-level errors
+    /// arrives here whole.
+    Failed { stdout: String, stderr: String },
     /// Spawning or waiting failed at the OS level.
     Io(String),
     /// The coordinator superseded this fetch mid-flight.
@@ -309,20 +311,41 @@ fn run_cli(cmd: &mut Command, cancelled: &AtomicBool) -> Result<String, CliError
     if status.success() {
         return Ok(String::from_utf8_lossy(&stdout).into_owned());
     }
-    Err(CliError::Failed { stderr: String::from_utf8_lossy(&stderr).into_owned() })
+    Err(CliError::Failed {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    })
 }
 
 /// Run explicitly targeted `gh` arguments in `repo` and return stdout or a classified failure.
+/// A non-zero exit whose stdout still resolves the repository is a partial success: `gh`
+/// exits non-zero on any node-level GraphQL error (e.g. check runs a fine-grained token
+/// cannot read) while printing the rest of the response whole, and that readable rest
+/// must render instead of failing the fetch (`specs/forge-providers.md`).
 fn gh(repo: &Path, host: &str, args: &[&str], cancelled: &AtomicBool) -> Result<String, GhError> {
     let mut cmd = Command::new("gh");
     cmd.current_dir(repo).args(args);
-    run_provider(
-        &mut cmd,
-        cancelled,
-        GhError::NoGh,
-        |stderr| classify_failure(stderr, host),
-        GhError::Other,
-    )
+    match run_cli(&mut cmd, cancelled) {
+        Ok(stdout) => Ok(stdout),
+        Err(CliError::NotFound) => Err(GhError::NoGh),
+        Err(CliError::Failed { stdout, stderr }) => {
+            if resolves_repository(&stdout) {
+                Ok(stdout)
+            } else {
+                Err(classify_failure(&stderr, host))
+            }
+        }
+        Err(CliError::Io(error)) => Err(GhError::Other(error)),
+        Err(CliError::Cancelled) => Err(GhError::Other("request cancelled".to_string())),
+    }
+}
+
+/// Whether a GraphQL response body reached the queried repository. A null or absent
+/// `repository` means the read itself was refused (bad auth, no access, no such
+/// repository) — that failure keeps its stderr classification. Nulls further down are
+/// unreadable optional surfaces, which contribute nothing.
+fn resolves_repository(stdout: &str) -> bool {
+    serde_json::from_str::<Value>(stdout).is_ok_and(|v| v["data"]["repository"].is_object())
 }
 
 /// Map a failed `gh`'s stderr to a degraded state by its wording — `gh` has no stable exit
@@ -356,7 +379,7 @@ pub(crate) fn run_provider<E>(
     match run_cli(cmd, cancelled) {
         Ok(stdout) => Ok(stdout),
         Err(CliError::NotFound) => Err(not_found),
-        Err(CliError::Failed { stderr }) => Err(classify(&stderr)),
+        Err(CliError::Failed { stderr, .. }) => Err(classify(&stderr)),
         Err(CliError::Io(error)) => Err(other(error)),
         Err(CliError::Cancelled) => Err(other("request cancelled".to_string())),
     }
@@ -1200,6 +1223,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_response_that_still_resolves_the_repository_is_a_partial_success() {
+        // Node-level errors null the unreadable nodes but keep the repository whole.
+        let partial = r#"{"data":{"repository":{"pullRequest":{"number":1}}},
+            "errors":[{"message":"Resource not accessible by personal access token"}]}"#;
+        assert!(resolves_repository(partial));
+        // A refused read nulls the repository itself; that failure stays classified.
+        let refused = r#"{"data":{"repository":null},
+            "errors":[{"message":"Resource not accessible by personal access token"}]}"#;
+        assert!(!resolves_repository(refused));
+        assert!(!resolves_repository(r#"{"data":null}"#));
+        assert!(!resolves_repository("gh: not json at all"));
+        assert!(!resolves_repository(""));
+    }
+
+    #[test]
     fn parse_state_maps_the_three_github_lifecycles() {
         assert_eq!(parse_state("MERGED"), PrState::Merged);
         assert_eq!(parse_state("CLOSED"), PrState::Closed);
@@ -1252,6 +1290,8 @@ mod tests {
     #[test]
     fn checks_take_the_latest_run_per_name() {
         let rollup = serde_json::json!([
+            // An unreadable node arrives as a null (a partial response's errored check run).
+            null,
             {"__typename": "CheckRun", "name": "tests", "status": "COMPLETED", "conclusion": "FAILURE"},
             {"__typename": "CheckRun", "name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
             {"__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS"},
